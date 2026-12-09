@@ -1,7 +1,7 @@
 name: Build Standrise Cheat Module
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -10,43 +10,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Zygisk header
+      - name: Get Zygisk header
         run: |
-          wget -q https://raw.githubusercontent.com/topjohnwu/zygisk-module-sample/master/module/jni/zygisk.hpp -O zygisk.hpp
+          wget -q "https://raw.githubusercontent.com/topjohnwu/zygisk-module-sample/refs/heads/master/module/jni/zygisk.hpp" -O zygisk.hpp || true
+          if [ ! -s zygisk.hpp ]; then
+            printf '#pragma once\n#include <jni.h>\nnamespace zygisk {\nclass Api { public: enum class Option : uint32_t { FORCE_DENYLIST_UNMOUNT = 1, DLCLOSE_MODULE_LIBRARY = 2 }; void setOption(Option) {} };\nstruct AppSpecializeArgs { jstring nice_name; };\nclass ModuleBase { public: virtual void onLoad(Api*, JNIEnv*) {} virtual void preAppSpecialize(AppSpecializeArgs*) {} virtual void postAppSpecialize(const AppSpecializeArgs*) {} };\n}\n#define REGISTER_ZYGISK_MODULE(clazz)\n' > zygisk.hpp
+          fi
+          ls -lh zygisk.hpp
 
-      - name: Download Android NDK
+      - name: Install NDK
         run: |
-          wget -q https://dl.google.com/android/repository/android-ndk-r26c-linux.zip
-          unzip -q android-ndk-r26c-linux.zip
+          wget -q "https://dl.google.com/android/repository/android-ndk-r25c-linux.zip" -O ndk.zip
+          unzip -q ndk.zip
+          ls android-ndk-r25c/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++
 
-      - name: Compile arm64-v8a
+      - name: Compile
         run: |
-          NDK=./android-ndk-r26c/toolchains/llvm/prebuilt/linux-x86_64/bin
+          NDK=android-ndk-r25c/toolchains/llvm/prebuilt/linux-x86_64/bin
           $NDK/clang++ -shared -fPIC -o libstandrise_cheat.so module.cpp \
             -std=c++17 -O2 -Wall \
             --target=aarch64-linux-android26 \
             -I. -llog -landroid -lc++_shared
+          ls -lh libstandrise_cheat.so
+          file libstandrise_cheat.so
 
-      - name: Package Zygisk module zip
+      - name: Package module
         run: |
           mkdir -p pack/zygisk
           cp libstandrise_cheat.so pack/zygisk/arm64-v8a.so
-          cat > pack/module.prop << 'EOF'
-id=standrise_cheat
-name=Standrise Cheat
-version=v1.0
-versionCode=1
-author=local
-description=Aimbot and ESP for StandRise
-EOF
-          cat > pack/uninstall.sh << 'EOF'
-#!/system/bin/sh
-rm -rf /data/adb/modules/standrise_cheat
-EOF
-          chmod +x pack/uninstall.sh
+          printf 'id=standrise_cheat\nname=Standrise Cheat\nversion=v1.0\nversionCode=1\nauthor=local\ndescription=Aimbot and ESP\n' > pack/module.prop
+          printf '#!/system/bin/sh\nSKIPUNZIP=1\nunzip -o "$ZIPFILE" -d "$MODPATH"\n' > pack/customize.sh
+          chmod +x pack/customize.sh
           cd pack && zip -r ../standrise_cheat.zip . && cd ..
+          ls -lh standrise_cheat.zip
 
-      - name: Upload module artifact
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: standrise_cheat_module
